@@ -1,4 +1,4 @@
-use super::DesktopOverlayApp;
+use super::{DesktopOverlayApp, KeyPeekAppCore};
 use crate::overlay_host::OverlayHost;
 use crate::settings::{LayerMask, LegendMode, Settings, ThemeColor, ThemeSettings, WindowPosition};
 use crate::ui_widgets::{github_link, titled_group, version_link};
@@ -432,12 +432,99 @@ impl DesktopOverlayApp {
         self.sync_visual_settings();
 
         if self.ui.settings_visible && !open {
-            self.ui.settings_visible = false;
-            self.persist_settings();
-            if !self.connection_mgr.ever_connected() {
-                self.request_close_editor();
-                host.request_close();
+            self.core.close_settings(host);
+        }
+    }
+}
+
+impl KeyPeekAppCore {
+    fn close_settings(&mut self, host: &mut dyn OverlayHost) {
+        self.ui.settings_visible = false;
+        self.persist_settings();
+        // A saved keyboard may still be powered off at the first Settings close.
+        if !self.connection_mgr.ever_connected() && !self.connection_mgr.is_reconnecting() {
+            self.request_close_editor();
+            host.request_close();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::MemorySettingsStore;
+    use keypeek_protocol::UiWake;
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct TestHost {
+        close_requested: bool,
+    }
+
+    impl OverlayHost for TestHost {
+        fn set_passthrough(&mut self, _: bool) {}
+        fn request_close(&mut self) {
+            self.close_requested = true;
+        }
+    }
+
+    fn settings_open() -> KeyPeekAppCore {
+        KeyPeekAppCore::new(
+            UiWake::new(Arc::new(|| {})),
+            Arc::new(MemorySettingsStore::default()),
+            vec![],
+            true,
+        )
+    }
+
+    #[test]
+    fn closing_initial_settings_without_a_connection_still_quits() {
+        let mut core = settings_open();
+        let mut host = TestHost::default();
+        core.close_settings(&mut host);
+        assert!(host.close_requested);
+    }
+
+    #[cfg(all(target_os = "windows", feature = "desktop"))]
+    #[test]
+    fn closing_settings_while_waiting_for_first_connection_keeps_retrying() {
+        use keypeek_protocol::protocols::ZmkTransportConfig;
+        use keypeek_protocol::{
+            ConnectionSpec, DeviceError, DiscoveredDevice, KeyboardProtocol, Reopener,
+        };
+
+        struct Offline;
+        impl Reopener for Offline {
+            fn reopen(&self) -> Result<Box<dyn KeyboardProtocol>, DeviceError> {
+                Err(DeviceError::Transport("offline".into()))
             }
+        }
+
+        let mut core = settings_open();
+        let mut host = TestHost::default();
+        let device = DiscoveredDevice {
+            base_name: "Test keyboard".into(),
+            vid: 0x1234,
+            pid: 0x5678,
+            driver_id: "zmk",
+            protocol_label: "ZMK BLE",
+            requires_layout_file: false,
+            spec: ConnectionSpec::Zmk {
+                vid: 0x1234,
+                pid: 0x5678,
+                transport: ZmkTransportConfig::Ble("offline".into()),
+            },
+        };
+        core.connection_mgr
+            .wait_for_saved_overlay(device, Arc::new(Offline));
+
+        for _ in 0..2 {
+            core.ui.settings_visible = true;
+            core.close_settings(&mut host);
+            assert!(!core.ui.settings_visible);
+            assert!(!host.close_requested);
+            assert!(!core.connection_mgr.ever_connected());
+            assert!(core.connection_mgr.is_reconnecting());
         }
     }
 }
