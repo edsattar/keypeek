@@ -246,7 +246,7 @@ impl Reopener for SavedOverlay {
         let address = device.BluetoothAddress().map_err(|_| waiting())?;
         let api = HidApi::new().map_err(|_| waiting())?;
         let mut matches = api.device_list().filter(|d| {
-            d.bus_type() == BusType::Bluetooth
+            matches!(d.bus_type(), BusType::Bluetooth)
                 && d.vendor_id() == self.vid
                 && d.product_id() == self.pid
                 && d.usage_page() == 0xff60
