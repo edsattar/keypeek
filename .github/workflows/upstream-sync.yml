@@ -1,0 +1,78 @@
+name: Sync and test KeyPeek
+
+on:
+  schedule:
+    - cron: '23 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-keypeek
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'edsattar/keypeek' && github.ref == 'refs/heads/master' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.sync.outputs.matrix }}
+      plan: ${{ steps.sync.outputs.plan }}
+      changes: ${{ steps.sync.outputs.changes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node --test .github/sync.test.mjs
+      - id: sync
+        run: node .github/sync.mjs plan
+
+  check:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    name: Windows tests for ${{ matrix.branch }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the proposed merge
+        env:
+          REQUESTED: ${{ toJSON(matrix) }}
+        run: node .github/sync.mjs prepare
+      - name: Install the upstream Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --no-self-update
+      - name: Run desktop and library tests
+        run: cargo +1.99.1 test --locked --workspace --exclude keypeek-web
+      - name: Build the Windows app
+        run: cargo +1.99.1 build --locked -p keypeek-desktop
+
+  publish:
+    needs: [plan, check]
+    if: needs.plan.outputs.changes == 'true' && needs.check.result == 'success'
+    name: Advance both branches together
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Recheck all tips and push only the tested trees
+        env:
+          TESTED: ${{ needs.plan.outputs.plan }}
+        run: node .github/sync.mjs publish
