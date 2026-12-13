@@ -9,6 +9,8 @@ pub mod presenter;
 pub mod profile;
 #[cfg(feature = "desktop")]
 pub mod rpc;
+#[cfg(all(feature = "desktop", target_os = "windows"))]
+pub mod saved_overlay;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 

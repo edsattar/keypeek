@@ -5,6 +5,8 @@ use super::app_core::KeyPeekAppCore;
 use crate::overlay_host::OverlayHost;
 use crate::settings::SettingsStore;
 use keypeek_protocol::connection_manager::{ConnectOutcome, ConnectionEvent};
+#[cfg(all(target_os = "windows", feature = "desktop"))]
+use keypeek_protocol::firmware::zmk::saved_overlay::SavedOverlay;
 use keypeek_protocol::{DiscoveredDevice, Keyboard, UiWake};
 
 /// Background clear color for desktop: transparent overlay or dimmed backdrop.
@@ -19,6 +21,8 @@ pub fn clear_color(is_any_window_open: bool) -> egui::Rgba {
 /// Top-level coordinator for desktop execution: multi-windowing, system tray,
 /// mouse passthrough, and native file dialogs.
 pub struct DesktopOverlayApp {
+    #[cfg(all(target_os = "windows", feature = "desktop"))]
+    pub(super) saved_overlay: Option<Arc<SavedOverlay>>,
     pub(super) settings_requested: Arc<AtomicBool>,
     pub core: KeyPeekAppCore,
     pub(super) file_dialog: egui_file_dialog::FileDialog,
@@ -49,9 +53,31 @@ impl DesktopOverlayApp {
         settings_store: Arc<dyn SettingsStore>,
         available_devices: Vec<DiscoveredDevice>,
     ) -> Self {
+        let core = KeyPeekAppCore::new(ui_wake, settings_store, available_devices, true);
+        #[cfg(all(target_os = "windows", feature = "desktop"))]
+        let (core, saved_overlay) = {
+            let mut core = core;
+            let saved = match SavedOverlay::load() {
+                Ok(Some(saved)) => {
+                    let saved = Arc::new(saved);
+                    core.connection_mgr
+                        .wait_for_saved_overlay(saved.device(), saved.clone());
+                    core.ui.settings_visible = false;
+                    Some(saved)
+                }
+                Ok(None) => None,
+                Err(e) => {
+                    core.ui.set_warning(e);
+                    None
+                }
+            };
+            (core, saved)
+        };
         Self {
             settings_requested,
-            core: KeyPeekAppCore::new(ui_wake, settings_store, available_devices, true),
+            core,
+            #[cfg(all(target_os = "windows", feature = "desktop"))]
+            saved_overlay,
             file_dialog: egui_file_dialog::FileDialog::new(),
             mouse_passthrough: None,
         }

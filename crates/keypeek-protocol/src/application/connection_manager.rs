@@ -205,6 +205,31 @@ pub struct DeviceConnectionManager {
 }
 
 impl DeviceConnectionManager {
+    /// Start with a saved, read-only transport. A missing device is an ordinary
+    /// reconnect, so it can wake up hours later. Disconnect cancels this session.
+    #[cfg(all(feature = "desktop", target_os = "windows"))]
+    pub fn wait_for_saved_overlay(&mut self, device: DiscoveredDevice, reopen: Arc<dyn Reopener>) {
+        if !self.is_disconnected() {
+            return;
+        }
+        self.last_spec = Some(device.spec.clone());
+        let index = self
+            .available_devices
+            .iter()
+            .position(|d| d.spec == device.spec)
+            .unwrap_or_else(|| {
+                self.available_devices.push(device);
+                self.available_devices.len() - 1
+            });
+        self.select_device(index);
+        self.reopen = Some(reopen);
+        self.reconnect_attempt = 1;
+        self.state = ConnectionState::Reconnecting {
+            attempt: 1,
+            next_try: Instant::now(),
+        };
+    }
+
     pub fn new(available_devices: Vec<DiscoveredDevice>, ui_wake: UiWake) -> Self {
         Self {
             available_devices,
@@ -496,7 +521,10 @@ impl DeviceConnectionManager {
                 Some(Err(e)) => {
                     self.pending_connect = None;
                     if matches!(self.state, ConnectionState::Reconnecting { .. }) {
-                        eprintln!("Reconnect attempt failed: {e}");
+                        // A saved Bluetooth keyboard may be switched off for hours.
+                        if self.reconnect_attempt == 1 {
+                            eprintln!("Waiting for the keyboard: {e}");
+                        }
                         self.reconnect_attempt += 1;
                         let next_try = Instant::now() + RECONNECT_INTERVAL;
                         self.state = ConnectionState::Reconnecting {
@@ -688,6 +716,46 @@ mod tests {
         mgr.clear_error();
         assert!(mgr.is_disconnected());
         assert_eq!(mgr.state().error_message(), None);
+    }
+
+    #[test]
+    #[cfg(all(feature = "desktop", target_os = "windows"))]
+    fn late_start_after_six_misses_and_manual_disconnect() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct LateKeyboard(AtomicUsize);
+        impl Reopener for LateKeyboard {
+            fn reopen(&self) -> Result<Box<dyn crate::KeyboardProtocol>, DeviceError> {
+                if self.0.fetch_add(1, Ordering::SeqCst) < 6 {
+                    Err(DeviceError::Transport("off".into()))
+                } else {
+                    Ok(Box::<crate::test_utils::TestProtocol>::default())
+                }
+            }
+        }
+
+        let mut mgr = DeviceConnectionManager::new(vec![], dummy_wake());
+        let late = Arc::new(LateKeyboard(AtomicUsize::new(0)));
+        let config = OverlayConfig {
+            timeout_ms: 2000,
+            activation_delay_ms: 0,
+            visible_layers: u32::MAX,
+        };
+        mgr.wait_for_saved_overlay(sample_device(false), late.clone());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !mgr.is_connected() {
+            assert!(Instant::now() < deadline, "never connected");
+            if let ConnectionState::Reconnecting { next_try, .. } = &mut mgr.state {
+                *next_try = Instant::now(); // skip the real three-second retry timer
+            }
+            mgr.update(config, |_| {});
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(late.0.load(Ordering::SeqCst), 7);
+        mgr.disconnect();
+        mgr.update(config, |_| {});
+        assert!(mgr.is_disconnected());
+        assert!(mgr.pending_connect.is_none());
+        assert!(mgr.reopen.is_none());
     }
 
     #[test]

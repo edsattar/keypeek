@@ -68,6 +68,81 @@ impl DesktopOverlayApp {
         }
     }
 
+    #[cfg(all(target_os = "windows", feature = "desktop"))]
+    fn draw_saved_overlay(&mut self, ui: &mut egui::Ui) {
+        use keypeek_protocol::firmware::zmk::saved_overlay::SavedOverlay;
+        use keypeek_protocol::protocols::ZmkTransportConfig;
+        use keypeek_protocol::{ConnectionSpec, WriteSupport};
+        let selected = self.connection_mgr.selected_device().cloned();
+        let connected = self.connection_mgr.connected_keyboard();
+        if let Some(saved) = &self.saved_overlay {
+            let same = selected
+                .as_ref()
+                .is_some_and(|d| d.spec == saved.device().spec);
+            let read_only = same
+                && connected
+                    .as_ref()
+                    .is_some_and(|kb| kb.write_support() == WriteSupport::None);
+            let waiting = same && self.connection_mgr.is_reconnecting();
+            let status = if waiting {
+                "Waiting for"
+            } else if read_only {
+                "Viewing"
+            } else {
+                "Saved"
+            };
+            let description = format!("{} {} · automatic overlay", status, saved.name());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(description);
+                if ui
+                    .button("Forget")
+                    .on_hover_text("Remove the local layout and turn off automatic connection.")
+                    .clicked()
+                {
+                    match SavedOverlay::forget() {
+                        Ok(()) => {
+                            self.saved_overlay = None;
+                            if waiting || read_only {
+                                self.disconnect_from_ui();
+                            }
+                        }
+                        Err(e) => self.ui.set_error(e),
+                    }
+                }
+            });
+            if read_only {
+                ui.weak(
+                    "Saved layout · read only. Disconnect and connect normally to edit or refresh.",
+                );
+            }
+        }
+        if let (Some(device), Some(keyboard)) = (selected, connected) {
+            if matches!(
+                device.spec,
+                ConnectionSpec::Zmk {
+                    transport: ZmkTransportConfig::Ble(_),
+                    ..
+                }
+            ) && keyboard.write_support() == WriteSupport::Staged
+            {
+                let caption = if self.saved_overlay.is_some() {
+                    "Replace saved overlay with this layout"
+                } else {
+                    "Remember this Bluetooth keyboard"
+                };
+                if ui.button(caption).on_hover_text("Store this device and layout on this PC. Open quietly and wait for it on every launch.").clicked() {
+                    match SavedOverlay::capture(&device, &keyboard).and_then(|saved| {
+                        saved.save()?;
+                        Ok(saved)
+                    }) {
+                        Ok(saved) => self.saved_overlay = Some(std::sync::Arc::new(saved)),
+                        Err(e) => self.ui.set_error(e),
+                    }
+                }
+            }
+        }
+    }
+
     /// Draws the connection section in desktop settings.
     fn draw_connection_settings(&mut self, ui: &mut egui::Ui) {
         titled_group(ui, "Connection", |ui| {
@@ -174,6 +249,8 @@ impl DesktopOverlayApp {
                         }
                     }
                 });
+            #[cfg(all(target_os = "windows", feature = "desktop"))]
+            self.draw_saved_overlay(ui);
         });
     }
 

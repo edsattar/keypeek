@@ -9,7 +9,7 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
-desktop = ["directories"]
+desktop = ["directories", "keypeek-protocol/desktop"]
 directories = ["dep:directories"]
 
 [dependencies]
