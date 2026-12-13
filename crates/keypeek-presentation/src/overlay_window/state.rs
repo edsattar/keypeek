@@ -51,6 +51,7 @@ impl SettingsState {
         keypeek_core::OverlayConfig {
             timeout_ms: self.active.timeout,
             activation_delay_ms: self.active.activation_delay,
+            show_on_base_keypress: self.active.show_on_base_keypress,
             visible_layers: self.active.visible_layers.bits(),
         }
     }

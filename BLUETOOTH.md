@@ -15,6 +15,12 @@ Disconnect the read-only overlay. Unlock the keyboard, connect normally and choo
 
 The file is local to this PC at `%LOCALAPPDATA%\srwi\KeyPeek\data\ble-overlay-v1.json`. Keep it private. It stores the layout and device identity. It contains no typing history. If the cache cannot be loaded, Settings opens for manual connection.
 
+## Show the overlay while typing
+
+Under **Overlay Appearance**, turn on **Layer 0 → Show on any keypress**. Each physical press on the base layer, including Escape, shows the overlay immediately and restarts **Display duration**. Choose a positive duration for automatic hiding or ∞ to keep it visible. Keep **Layer 0** selected under **Theme**. The option starts off for new and existing users. Anyone watching the screen can see highlights, including when you type a password.
+
+While waiting for a saved keyboard, closing Settings with × leaves the app in the tray and keeps automatic connection active. Use **Quit** from the tray menu to exit.
+
 ## Test plan
 
 Test an ordinary start without saved settings, a start with the keyboard powered off for several minutes, power cycling, sleep and wake, and manual Cancel, Disconnect and Forget. Check that another board with the same VID and PID is ignored. Confirm the live editor still requires an unlock. Compare all layers after refreshing a changed keymap.

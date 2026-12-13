@@ -260,6 +260,7 @@ pub struct Settings {
     pub position: WindowPosition,
     pub timeout: i64,
     pub activation_delay: u32,
+    pub show_on_base_keypress: bool,
     pub margin: u32,
     pub visible_layers: LayerMask,
     pub theme: ThemeSettings,
@@ -278,6 +279,7 @@ impl Default for Settings {
             position: WindowPosition::BottomRight,
             timeout: 2000,
             activation_delay: 0,
+            show_on_base_keypress: false,
             margin: 10,
             visible_layers: LayerMask::ALL,
             theme: ThemeSettings::default(),
@@ -319,6 +321,10 @@ impl Settings {
         section.set("position", self.position.to_string());
         section.set("timeout", self.timeout.to_string());
         section.set("activation_delay", self.activation_delay.to_string());
+        section.set(
+            "show_on_base_keypress",
+            self.show_on_base_keypress.to_string(),
+        );
         section.set("margin", self.margin.to_string());
         section.set("visible_layers", self.visible_layers.to_string());
         for (index, color) in self.theme.layer_colors.iter().enumerate() {
@@ -365,6 +371,9 @@ impl Settings {
         if let Some(val) = section.get("activation_delay") {
             let parsed = val.parse::<u32>().unwrap_or(s.activation_delay);
             s.activation_delay = parsed.min(Self::MAX_ACTIVATION_DELAY_MS);
+        }
+        if let Some(val) = section.get("show_on_base_keypress") {
+            s.show_on_base_keypress = val.parse().unwrap_or(false);
         }
         if let Some(val) = section.get("margin") {
             s.margin = val.parse().unwrap_or(s.margin);
@@ -518,6 +527,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn base_keypress_requires_opt_in_for_existing_settings() {
+        for text in [
+            "[settings]\ntimeout=3000\n",
+            "[settings]\nshow_on_base_keypress=invalid\n",
+        ] {
+            assert!(!Settings::from_ini_str(text).unwrap().show_on_base_keypress);
+        }
+    }
+
+    #[test]
     fn test_settings_ini_round_trip() {
         let mut original = Settings {
             size: 75,
@@ -526,6 +545,7 @@ mod tests {
             position: WindowPosition::TopLeft,
             timeout: 3500,
             activation_delay: 200,
+            show_on_base_keypress: true,
             margin: 25,
             visible_layers: LayerMask(0x0000000f),
             legend_mode: LegendMode::SingleLive,

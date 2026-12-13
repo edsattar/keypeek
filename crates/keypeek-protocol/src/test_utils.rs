@@ -151,6 +151,7 @@ pub fn create_test_keyboard() -> Keyboard {
         OverlayConfig {
             timeout_ms: 2000,
             activation_delay_ms: 300,
+            show_on_base_keypress: false,
             visible_layers: u32::MAX,
         },
         UiWake::new(Arc::new(|| ())),
@@ -167,6 +168,7 @@ pub fn create_test_domain() -> KeyboardDomain {
     let config = OverlayConfig {
         timeout_ms: 2000,
         activation_delay_ms: 300,
+        show_on_base_keypress: false,
         visible_layers: u32::MAX,
     };
     KeyboardDomain::new(definition, "Default".to_string(), layout, matrix, config)

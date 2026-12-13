@@ -56,7 +56,7 @@ impl KeyboardDomain {
         if let Ok(mut mat) = self.matrix.lock() {
             mat.set_pressed(row, col, pressed);
         }
-        self.visibility.lock().unwrap().is_visible(now)
+        self.visibility.lock().unwrap().on_key_event(pressed, now)
     }
 
     pub fn layer_info(&self, index: usize) -> Option<LayerInfo> {
@@ -218,9 +218,41 @@ pub(crate) mod tests {
         let config = OverlayConfig {
             timeout_ms: 2000,
             activation_delay_ms: 300,
+            show_on_base_keypress: false,
             visible_layers: u32::MAX,
         };
         KeyboardDomain::new(definition, "Default".to_string(), layout, matrix, config)
+    }
+
+    #[test]
+    fn base_keypress_wakes_immediately_and_only_presses_extend_the_timer() {
+        let domain = create_test_domain();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(!domain.on_key_pressed(0, 0, true, start));
+        assert!(!domain.on_key_pressed(0, 0, false, start));
+
+        domain.set_config(OverlayConfig {
+            timeout_ms: 3000,
+            activation_delay_ms: 300,
+            show_on_base_keypress: true,
+            visible_layers: u32::MAX,
+        });
+        // No layer event, printable character or modifier is required.
+        assert!(domain.on_key_pressed(0, 0, true, start));
+        assert!(domain.is_key_pressed(0, 0));
+        assert!(domain.on_key_pressed(0, 0, false, at(50)));
+        assert!(!domain.is_key_pressed(0, 0));
+        assert!(domain.on_key_pressed(0, 1, true, at(2500)));
+        assert!(domain.on_key_pressed(0, 1, false, at(2700)));
+        assert_eq!(
+            domain.overlay_changes_in(at(3000)),
+            Some(Duration::from_millis(2500))
+        );
+        assert!(domain.overlay_is_visible(at(5499)));
+        assert!(!domain.overlay_is_visible(at(5500)));
+        assert!(!domain.on_key_pressed(0, 1, false, at(5600)));
+        assert!(domain.on_key_pressed(0, 0, true, at(6000)));
     }
 
     #[test]

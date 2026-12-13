@@ -309,6 +309,23 @@ impl DesktopOverlayApp {
                             self.settings.draft.timeout = Self::ui_value_to_timeout(timeout_ui);
                             ui.end_row();
 
+                            ui.label("Layer 0");
+                            let draft = &mut self.settings.draft;
+                            let enabled = draft.visible_layers.contains_any(1);
+                            ui.add_enabled(
+                                enabled,
+                                egui::Checkbox::new(
+                                    &mut draft.show_on_base_keypress,
+                                    "Show on any keypress",
+                                ),
+                            )
+                            .on_hover_text(
+                                "Any key on Layer 0, including Esc, restarts Display duration. \
+                                 Highlights are visible even when entering passwords.",
+                            )
+                            .on_disabled_hover_text("Enable Layer 0 under Theme first.");
+                            ui.end_row();
+
                             ui.label("Activation delay");
                             ui.add_sized(
                                 ui.available_size(),

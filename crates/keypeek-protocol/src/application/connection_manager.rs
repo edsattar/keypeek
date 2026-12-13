@@ -661,6 +661,7 @@ mod tests {
         let config = OverlayConfig {
             timeout_ms: 1000,
             activation_delay_ms: 0,
+            show_on_base_keypress: false,
             visible_layers: 1,
         };
 
@@ -738,6 +739,7 @@ mod tests {
         let config = OverlayConfig {
             timeout_ms: 2000,
             activation_delay_ms: 0,
+            show_on_base_keypress: false,
             visible_layers: u32::MAX,
         };
         mgr.wait_for_saved_overlay(sample_device(false), late.clone());
@@ -774,6 +776,7 @@ mod tests {
         let config = OverlayConfig {
             timeout_ms: 1000,
             activation_delay_ms: 0,
+            show_on_base_keypress: false,
             visible_layers: 1,
         };
 

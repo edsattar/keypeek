@@ -38,6 +38,8 @@ pub struct OverlayConfig {
     pub timeout_ms: i64,
     /// Time in ms a layer must be held before the overlay appears.
     pub activation_delay_ms: u32,
+    /// Allow an ordinary key down on Layer 0 to start or refresh the display timer.
+    pub show_on_base_keypress: bool,
     /// Bit `i` keeps the overlay visible while layer `i` is active.
     pub visible_layers: u32,
 }
@@ -51,6 +53,13 @@ pub struct VisibilityWindow {
 }
 
 impl VisibilityWindow {
+    fn for_base(now: Instant, timeout_ms: i64) -> Self {
+        Self {
+            from: now,
+            until: (timeout_ms >= 0).then(|| now + Duration::from_millis(timeout_ms as u64)),
+        }
+    }
+
     /// Hidden window until the next layer state update.
     pub fn hidden(now: Instant) -> Self {
         Self {
@@ -101,11 +110,7 @@ pub fn next_visibility_window(
         ActiveLayers::Base if previous == ActiveLayers::Excluded || pending => {
             VisibilityWindow::hidden(now)
         }
-        ActiveLayers::Base => VisibilityWindow {
-            from: now,
-            until: (config.timeout_ms >= 0)
-                .then(|| now + Duration::from_millis(config.timeout_ms as u64)),
-        },
+        ActiveLayers::Base => VisibilityWindow::for_base(now, config.timeout_ms),
     }
 }
 
@@ -115,6 +120,7 @@ pub struct VisibilityStateMachine {
     config: OverlayConfig,
     window: VisibilityWindow,
     previous_layers: ActiveLayers,
+    base_only: bool,
 }
 
 impl VisibilityStateMachine {
@@ -123,6 +129,7 @@ impl VisibilityStateMachine {
             config,
             window: VisibilityWindow::hidden(now),
             previous_layers: ActiveLayers::Base,
+            base_only: true,
         }
     }
 
@@ -138,6 +145,19 @@ impl VisibilityStateMachine {
         self.window.changes_in(now)
     }
 
+    /// Trigger on physical presses, including non-printing keys such as Escape.
+    /// Releases still repaint highlights but never extend the display timer.
+    pub fn on_key_event(&mut self, pressed: bool, now: Instant) -> bool {
+        if pressed
+            && self.config.show_on_base_keypress
+            && self.base_only
+            && self.config.visible_layers & 1 != 0
+        {
+            self.window = VisibilityWindow::for_base(now, self.config.timeout_ms);
+        }
+        self.is_visible(now)
+    }
+
     /// Updates visibility when layer bitmasks change. Returns `true` if a repaint is needed.
     pub fn on_layers_changed(
         &mut self,
@@ -145,6 +165,8 @@ impl VisibilityStateMachine {
         default_layers: u32,
         now: Instant,
     ) -> bool {
+        // A nonzero default layer can also classify as Base for timeout purposes.
+        self.base_only = (active_layers | default_layers) & !1 == 0;
         let active =
             ActiveLayers::classify(active_layers, default_layers, self.config.visible_layers);
         self.window =
@@ -162,8 +184,55 @@ mod tests {
     const CONFIG: OverlayConfig = OverlayConfig {
         timeout_ms: 2000,
         activation_delay_ms: 300,
+        show_on_base_keypress: false,
         visible_layers: u32::MAX,
     };
+
+    #[test]
+    fn base_keypress_respects_layer_filters_delay_and_held_layers() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let config = OverlayConfig {
+            show_on_base_keypress: true,
+            visible_layers: 0b11,
+            ..CONFIG
+        };
+        let mut state = VisibilityStateMachine::new(config, start);
+        state.on_layers_changed(0b10, 1, start);
+        assert!(!state.on_key_event(true, at(100)));
+        assert!(state.on_key_event(true, at(300)));
+        assert!(state.is_visible(at(5000)));
+        state.on_layers_changed(0b100, 1, at(5100));
+        assert!(!state.on_key_event(true, at(5200)));
+        state.on_layers_changed(0, 0b10, at(5300));
+        assert!(!state.on_key_event(true, at(5400)));
+        state.set_config(OverlayConfig {
+            visible_layers: 0b10,
+            ..config
+        });
+        state.on_layers_changed(0, 1, at(5500));
+        assert!(!state.on_key_event(true, at(5600)));
+        state.set_config(config);
+        assert!(state.on_key_event(true, at(5700)));
+    }
+
+    #[test]
+    fn base_keypress_uses_zero_and_infinite_display_durations() {
+        let now = Instant::now();
+        let config = OverlayConfig {
+            show_on_base_keypress: true,
+            timeout_ms: 0,
+            ..CONFIG
+        };
+        let mut state = VisibilityStateMachine::new(config, now);
+        assert!(!state.on_key_event(true, now));
+        state.set_config(OverlayConfig {
+            timeout_ms: -1,
+            ..config
+        });
+        assert!(state.on_key_event(true, now));
+        assert_eq!(state.changes_in(now), None);
+    }
 
     /// Walks the layer-state transitions the activation delay has to survive.
     #[test]

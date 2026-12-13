@@ -380,6 +380,7 @@ mod tests {
         domain.set_config(OverlayConfig {
             timeout_ms: 2000,
             activation_delay_ms: 0,
+            show_on_base_keypress: false,
             visible_layers: u32::MAX,
         });
         let alive = AtomicBool::new(true);
